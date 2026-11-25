@@ -84,6 +84,7 @@ test("task implies the SDK backend and exposes multimodal input options", () => 
   assert.equal(result.status, 0);
   assert.match(result.stdout, /-f, --prompt-file <path>/);
   assert.match(result.stdout, /-i, --image <path>/);
+  assert.match(result.stdout, /--reasoning <effort>[\s\S]*"minimal"[\s\S]*"max", "ultra",\s*"persistent"/);
   assert.doesNotMatch(result.stdout, /--backend/);
   assert.doesNotMatch(result.stdout, /--schema/);
   assert.doesNotMatch(result.stdout, /--retries/);

@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { Command, Option } from "commander";
 import { dispatch, streamTaskEvents } from "./api.js";
+import { SDK_REASONING_EFFORTS } from "./backends/sdk.js";
 import { runDoctor } from "./doctor.js";
 import { asCodexTaskError, usageError } from "./errors.js";
 import { resolveTaskInput, type ResolvedTaskInput } from "./inputs.js";
@@ -162,15 +163,8 @@ function addCommonOptions(
     .option("-i, --image <path>", "attach a local image; repeat for multiple images", collect, [])
     .option("--model <model>", "model override")
     .addOption(
-      new Option("--reasoning <effort>", "reasoning effort").choices([
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-        "ultra",
-      ]),
+      new Option("--reasoning <effort>", "reasoning effort (availability depends on backend and model)")
+        .choices(["none", ...SDK_REASONING_EFFORTS]),
     )
     .option("--instructions <text>", "additional worker instructions")
     .option("--instructions-file <path>", "read additional instructions from a file");

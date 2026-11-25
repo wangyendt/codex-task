@@ -1,6 +1,6 @@
 # Release setup
 
-CodexTask uses a path-filtered push-to-release workflow. A push to `main` creates a patch version only when it changes runtime code, runtime dependencies/build inputs, or runtime assets shipped with the npm package. The release commit then publishes the package and creates a `vX.Y.Z` tag.
+CodexTask uses a path-filtered push-to-release workflow. A push to `main` creates a patch version only when it changes runtime code, runtime dependencies/build inputs, or runtime assets shipped with the npm package. When publishing is enabled, the release workflow dispatches the publisher, which publishes the package and creates a `vX.Y.Z` tag.
 
 Automatic release paths:
 
@@ -21,10 +21,9 @@ README, `docs/**`, tests, examples, screenshots, and ordinary workflow-only chan
 
 1. Create `wangyendt/codex-task` and push this repository.
 2. Add repository variable `AUTO_PUBLISH_NPM=true` when automatic npm publishing should be active.
-3. Add secret `GH_PAT` with the minimum repository contents permission required to push the generated release commit and tag.
-4. Protect `main` as desired, while allowing the release identity to push the version commit.
+3. Protect `main` as desired, while allowing the release workflow to push the version commit with its built-in token.
 
-`GH_PAT` is required because commits pushed with the default `GITHUB_TOKEN` do not trigger a second workflow run. The workflow refuses to pretend publishing is active when the variable is enabled but the PAT is missing.
+No personal access token is required. Commits pushed with the built-in `GITHUB_TOKEN` do not trigger another push workflow, so the release workflow explicitly dispatches `publish-npm.yml` with the expected package version when `AUTO_PUBLISH_NPM` is enabled.
 
 ## npm Trusted Publishing
 
@@ -47,6 +46,7 @@ push core change to main
   → npm version patch
   → sync plugin manifest
   → release commit
+  → dispatch publisher with the expected version (when enabled)
   → offline verification again
   → npm publish with provenance
   → annotated vX.Y.Z tag

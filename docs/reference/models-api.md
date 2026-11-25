@@ -23,7 +23,9 @@ Authorization: Bearer TOKEN
 | `models[].defaultReasoning` | 模型声明的默认等级；无等级时为 null，并非修改服务的默认配置 |
 | `models[].inputModalities` | 声明的输入类型，例如 text/image；不是生图能力标记 |
 
-客户端传 `model` 和 `reasoning` 到任务提交接口。模型列表不代表逐个推理实测或 Direct 生图兼容性；图片任务保留所选主模型和等级，不主动替换为兼容模型；`effectiveModel` 表示发给上游的主模型，不是底层绘图模型。SDK 后端当前仅接受 low/medium/high/xhigh，与本目录的 Direct 选项不同。
+客户端传 `model` 和 `reasoning` 到任务提交接口。模型列表不代表逐个推理实测或 Direct 生图兼容性；图片任务保留所选主模型和等级，不主动替换为兼容模型；`effectiveModel` 表示发给上游的主模型，不是底层绘图模型。
+
+SDK 后端接受 `minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`ultra` 和 `persistent`，不接受 `none`。实际可用等级取决于模型和提供方；此接口的 Direct 目录不保证与内置 SDK 一致。
 
 缓存未出现的模型仍可能可用，因此保留手动模型 ID 输入。未收录模型的 Direct 默认校验范围仍为 low/medium/high。空等级列表不要虚构档位，应省略 reasoning。
 

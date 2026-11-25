@@ -1,6 +1,8 @@
+import type { ModelReasoningEffort } from "@openai/codex-sdk";
+
 export type Backend = "direct" | "sdk";
 
-export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+export type ReasoningEffort = "none" | ModelReasoningEffort;
 
 export type TaskStatus = "completed" | "needs_input" | "failed" | "cancelled";
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ThreadEvent, ThreadOptions } from "@openai/codex-sdk";
-import { runSdkTurn } from "../src/backends/sdk.js";
+import { runSdkTurn, type RunSdkTurnOptions } from "../src/backends/sdk.js";
 
 async function* events(): AsyncGenerator<ThreadEvent> {
   yield { type: "thread.started", thread_id: "thread-1" };
@@ -96,6 +96,40 @@ test("runSdkTurn rejects needs_input when noFollowup is enabled", async () => {
     }),
     /no-followup/,
   );
+});
+
+test("runSdkTurn forwards extended reasoning on start and resume", async () => {
+  const calls: Array<{ id?: string; effort: ThreadOptions["modelReasoningEffort"] }> = [];
+  const fakeThread = { id: "thread-1", runStreamed: async () => ({ events: events() }) };
+  const options: RunSdkTurnOptions = {
+    taskId: "task-1",
+    prompt: "task",
+    workingDirectory: process.cwd(),
+    sandboxMode: "read-only",
+    networkAccess: false,
+    noFollowup: false,
+    timeoutMs: 1000,
+    codex: {
+      startThread: (thread) => {
+        calls.push({ effort: thread?.modelReasoningEffort });
+        return fakeThread;
+      },
+      resumeThread: (id, thread) => {
+        calls.push({ id, effort: thread?.modelReasoningEffort });
+        return fakeThread;
+      },
+    },
+  };
+  for (const effort of ["minimal", "max", "ultra", "persistent"] as const) {
+    await runSdkTurn({ ...options, reasoning: effort });
+    await runSdkTurn({ ...options, threadId: "thread-1", reasoning: effort });
+    assert.deepEqual(calls.splice(0), [{ effort }, { id: "thread-1", effort }]);
+  }
+  await assert.rejects(runSdkTurn({ ...options, reasoning: "none" }), {
+    code: "USAGE_ERROR",
+    message: /SDK backend does not support reasoning=none/,
+  });
+  assert.deepEqual(calls, []);
 });
 
 test("runSdkTurn preserves raw output for a caller-provided schema", async () => {

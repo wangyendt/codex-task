@@ -107,7 +107,9 @@ Prefer the local CLI. Use the HTTP service only when the user or environment exp
 
 A Service Token may be scoped to `text`, `image`, or both. Scoped Tokens are Direct-only. Use only an endpoint allowed by the supplied Token. A `403 FORBIDDEN` response means the Token is valid but lacks that task or backend permission; do not retry it or fall back to another endpoint. Only a full-access master Token may use SDK or call remote `task` or `resume`.
 
-Before offering model/reasoning choices, GET `/v1/models` with the same Bearer Token. Master and scoped Tokens may read it. Build selectors from `models[].id`, `reasoningLevels` (in returned order), and `defaultReasoning`; do not hardcode model names or effort options. These are advertised metadata, not per-model inference tests or image-generation guarantees. This catalog describes Codex models for Direct selection; the bundled SDK currently accepts only low/medium/high/xhigh.
+Before offering Direct model/reasoning choices, GET `/v1/models` with the same Bearer Token. Master and scoped Tokens may read it. Build selectors from `models[].id`, `reasoningLevels` (in returned order), and `defaultReasoning`; do not hardcode model names or effort options. These are advertised metadata, not per-model inference tests or image-generation guarantees.
+
+The SDK accepts `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, and `persistent` as overrides, but not `none`. Availability depends on the model and provider; do not assume the Direct catalog applies to the bundled SDK. Omit the override to inherit Codex configuration.
 
 `?refresh=true` re-queries the server's installed `codex app-server` model/list (no inference). Queries are coalesced, cached for five minutes, and manual refresh is limited to once every 15 seconds. A `stale: true` response is fallback metadata; show its warning. An empty catalog returns 503. Preserve manual model entry because some usable models may not yet be advertised. A custom unknown model currently accepts low/medium/high in Direct.
 

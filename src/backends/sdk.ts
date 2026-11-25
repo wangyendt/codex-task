@@ -1,9 +1,11 @@
 import {
   Codex,
   type Input,
+  type ModelReasoningEffort,
   type ThreadEvent,
   type ThreadItem,
   type ThreadOptions,
+  type TurnOptions,
 } from "@openai/codex-sdk";
 import { resolve } from "node:path";
 import { CodexTaskError, usageError } from "../errors.js";
@@ -37,10 +39,7 @@ export interface SdkExecution {
 
 interface ThreadLike {
   readonly id: string | null;
-  runStreamed(
-    input: Input,
-    options?: { outputSchema?: unknown; signal?: AbortSignal },
-  ): Promise<{ events: AsyncGenerator<ThreadEvent> }>;
+  runStreamed(input: Input, options?: TurnOptions): Promise<{ events: AsyncGenerator<ThreadEvent> }>;
 }
 
 interface CodexLike {
@@ -90,10 +89,15 @@ Use status=completed when the task is done, needs_input only when caller input i
 Put a concise handoff in text, keep questions empty unless status=needs_input, and list absolute paths for durable output files in artifacts.`;
 }
 
-function sdkReasoning(reasoning: ReasoningEffort | undefined): "low" | "medium" | "high" | "xhigh" | undefined {
+export const SDK_REASONING_EFFORTS = [
+  "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
+] as const satisfies readonly ModelReasoningEffort[];
+
+function sdkReasoning(reasoning: ReasoningEffort | undefined): ModelReasoningEffort | undefined {
   if (reasoning === undefined) return undefined;
-  if (reasoning === "low" || reasoning === "medium" || reasoning === "high" || reasoning === "xhigh") return reasoning;
-  throw usageError(`SDK backend does not support reasoning=${reasoning}; use low, medium, high, or xhigh`);
+  const effort = SDK_REASONING_EFFORTS.find((value) => value === reasoning);
+  if (effort !== undefined) return effort;
+  throw usageError(`SDK backend does not support reasoning=${reasoning}; use ${SDK_REASONING_EFFORTS.join(", ")}`);
 }
 
 function threadOptions(options: RunSdkTurnOptions): ThreadOptions {
