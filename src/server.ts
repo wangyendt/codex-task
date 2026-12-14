@@ -8,6 +8,7 @@ import { dispatch } from "./api.js";
 import { asCodexTaskError } from "./errors.js";
 import { ensureDir } from "./fs-utils.js";
 import { validateImageModel } from "./images.js";
+import { audioExtension, AUDIO_REQUIRES_DIRECT_TEXT, MAX_MEDIA_FILE_BYTES, MAX_TOTAL_MEDIA_BYTES } from "./media.js";
 import { appPaths } from "./paths.js";
 import { scopesForServiceToken, type ServiceTokenScope } from "./service-tokens.js";
 import type { CommonOptions, ReasoningEffort, TaskRequest, TaskResult } from "./types.js";
@@ -113,6 +114,12 @@ function rejectScopedSdk(
   return false;
 }
 
+function rejectUnsupportedAudio(response: ServerResponse, body: Record<string, unknown>): boolean {
+  if (body["audios"] === undefined) return false;
+  writeJson(response, 400, { error: { code: "USAGE_ERROR", message: AUDIO_REQUIRES_DIRECT_TEXT } });
+  return true;
+}
+
 function isLoopbackHost(host: string): boolean {
   const normalized = host.toLowerCase().replace(/^\[|\]$/g, "");
   return normalized === "localhost" || normalized === "::1" || /^127(?:\.\d{1,3}){3}$/.test(normalized);
@@ -183,41 +190,67 @@ const IMAGE_EXTENSION: Record<string, string> = {
   "image/gif": ".gif",
 };
 
-function decodeBase64(value: string): Buffer {
+function decodeBase64(value: string, kind: "IMAGE" | "AUDIO"): Buffer {
   const compact = value.replace(/\s/g, "");
   if (!compact || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact) || compact.length % 4 !== 0) {
-    throw new Error("INVALID_IMAGE_DATA");
+    throw new Error(`INVALID_${kind}_DATA`);
   }
   return Buffer.from(compact, "base64");
 }
 
-function materializeImages(jobId: string, body: Record<string, unknown>): { paths: string[]; uploadDir?: string } {
-  const images = body["images"];
-  if (images === undefined) return { paths: [] };
-  if (!Array.isArray(images)) throw new Error("INVALID_IMAGES");
-  const uploadDir = join(appPaths().tempDir, "server", jobId);
-  const inputDir = join(uploadDir, "inputs");
-  const decoded: Array<{ bytes: Buffer; extension: string }> = [];
+interface DecodedUpload {
+  bytes: Buffer;
+  extension: string;
+}
+
+function decodeUploads(
+  items: unknown,
+  kind: "IMAGE" | "AUDIO",
+  extensionForMime: (mimeType: string) => string | undefined,
+): { files: DecodedUpload[]; totalBytes: number } {
+  if (items === undefined) return { files: [], totalBytes: 0 };
+  if (!Array.isArray(items)) throw new Error(`INVALID_${kind}S`);
+  const files: DecodedUpload[] = [];
   let totalBytes = 0;
-  for (const item of images) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("INVALID_IMAGES");
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`INVALID_${kind}S`);
     const record = item as Record<string, unknown>;
     const mimeType = typeof record["mimeType"] === "string" ? record["mimeType"].toLowerCase() : "";
-    const extension = IMAGE_EXTENSION[mimeType];
-    if (!extension || typeof record["dataBase64"] !== "string") throw new Error("INVALID_IMAGES");
-    const bytes = decodeBase64(record["dataBase64"]);
-    if (bytes.length > 20 * 1024 * 1024) throw new Error("IMAGE_TOO_LARGE");
+    const extension = extensionForMime(mimeType);
+    if (!extension || typeof record["dataBase64"] !== "string") throw new Error(`INVALID_${kind}S`);
+    const bytes = decodeBase64(record["dataBase64"], kind);
+    if (bytes.length > MAX_MEDIA_FILE_BYTES) throw new Error(`${kind}_TOO_LARGE`);
     totalBytes += bytes.length;
-    decoded.push({ bytes, extension });
+    if (totalBytes > MAX_TOTAL_MEDIA_BYTES) throw new Error(`${kind}S_TOO_LARGE`);
+    files.push({ bytes, extension });
   }
-  if (totalBytes > 50 * 1024 * 1024) throw new Error("IMAGES_TOO_LARGE");
-  ensureDir(inputDir);
-  const paths = decoded.map((image, index) => {
-    const path = join(inputDir, `image-${index + 1}${image.extension}`);
-    writeFileSync(path, image.bytes, { mode: 0o600 });
+  return { files, totalBytes };
+}
+
+function materializeMedia(jobId: string, body: Record<string, unknown>): {
+  imagePaths: string[];
+  audioPaths: string[];
+  uploadDir?: string;
+} {
+  const images = decodeUploads(body["images"], "IMAGE", (mime) => Object.hasOwn(IMAGE_EXTENSION, mime) ? IMAGE_EXTENSION[mime] : undefined);
+  const audios = decodeUploads(body["audios"], "AUDIO", audioExtension);
+  if (images.totalBytes + audios.totalBytes > MAX_TOTAL_MEDIA_BYTES) throw new Error("MEDIA_TOO_LARGE");
+  if (!images.files.length && !audios.files.length) return { imagePaths: [], audioPaths: [] };
+
+  const uploadDir = join(appPaths().tempDir, "server", jobId);
+  const inputDir = join(uploadDir, "inputs");
+  const writeUploads = (files: DecodedUpload[], prefix: string): string[] => files.map(({ bytes, extension }, index) => {
+    const path = join(inputDir, `${prefix}-${index + 1}${extension}`);
+    writeFileSync(path, bytes, { mode: 0o600 });
     return path;
   });
-  return { paths, uploadDir };
+  try {
+    ensureDir(inputDir);
+    return { imagePaths: writeUploads(images.files, "image"), audioPaths: writeUploads(audios.files, "audio"), uploadDir };
+  } catch (error) {
+    rmSync(uploadDir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function removeExpiredUploadDirectories(ttlMs: number): void {
@@ -391,7 +424,9 @@ export async function startCodexTaskServer(
         return;
       }
       if (rejectScopedSdk(response, principal, body)) return;
+      if (body["backend"] === "sdk" && rejectUnsupportedAudio(response, body)) return;
       try {
+        const prompt = remotePrompt(body);
         const now = new Date().toISOString();
         const job: RemoteJob = {
           jobId: randomUUID(),
@@ -402,7 +437,7 @@ export async function startCodexTaskServer(
           updatedAt: now,
           controller: new AbortController(),
         };
-        const uploaded = materializeImages(job.jobId, body);
+        const uploaded = materializeMedia(job.jobId, body);
         uploadDir = uploaded.uploadDir;
         job.uploadDir = uploadDir;
         const backend = body["backend"] === "sdk" ? "sdk" : "direct";
@@ -410,8 +445,9 @@ export async function startCodexTaskServer(
           kind: "text",
           options: {
             ...remoteCommonOptions(body),
-            prompt: remotePrompt(body),
-            imagePaths: uploaded.paths,
+            prompt,
+            imagePaths: uploaded.imagePaths,
+            audioPaths: uploaded.audioPaths,
             backend,
             ...(typeof body["workingDirectory"] === "string" ? { workingDirectory: body["workingDirectory"] } : {}),
           },
@@ -437,7 +473,9 @@ export async function startCodexTaskServer(
       try {
         body = await readJson(request, maxBodyBytes);
         if (rejectScopedSdk(response, principal, body)) return;
+        if (rejectUnsupportedAudio(response, body)) return;
         const imageModel = validateImageModel(body["imageModel"], body["backend"] === "sdk" ? "sdk" : "direct");
+        const prompt = remotePrompt(body);
         const now = new Date().toISOString();
         const job: RemoteJob = {
           jobId: randomUUID(),
@@ -448,14 +486,14 @@ export async function startCodexTaskServer(
           updatedAt: now,
           controller: new AbortController(),
         };
-        const uploaded = materializeImages(job.jobId, body);
+        const uploaded = materializeMedia(job.jobId, body);
         job.uploadDir = uploaded.uploadDir;
         const taskRequest: TaskRequest = {
           kind: "image",
           options: {
             ...remoteCommonOptions(body),
-            prompt: remotePrompt(body),
-            imagePaths: uploaded.paths,
+            prompt,
+            imagePaths: uploaded.imagePaths,
             backend: body["backend"] === "sdk" ? "sdk" : "direct",
             temporary: true,
             ...(imageModel !== undefined ? { imageModel } : {}),
@@ -485,6 +523,8 @@ export async function startCodexTaskServer(
     if (request.method === "POST" && url.pathname === "/v1/task") {
       try {
         const body = await readJson(request, maxBodyBytes);
+        if (rejectUnsupportedAudio(response, body)) return;
+        const prompt = remotePrompt(body);
         const now = new Date().toISOString();
         const job: RemoteJob = {
           jobId: randomUUID(),
@@ -495,7 +535,7 @@ export async function startCodexTaskServer(
           updatedAt: now,
           controller: new AbortController(),
         };
-        const uploaded = materializeImages(job.jobId, body);
+        const uploaded = materializeMedia(job.jobId, body);
         job.uploadDir = uploaded.uploadDir;
         const sandbox = body["sandboxMode"];
         const sandboxMode = sandbox === "read-only" || sandbox === "workspace-write" || sandbox === "danger-full-access"
@@ -505,8 +545,8 @@ export async function startCodexTaskServer(
           kind: "task",
           options: {
             ...remoteCommonOptions(body),
-            prompt: remotePrompt(body),
-            imagePaths: uploaded.paths,
+            prompt,
+            imagePaths: uploaded.imagePaths,
             backend: "sdk",
             ...(typeof body["workingDirectory"] === "string" ? { workingDirectory: body["workingDirectory"] } : {}),
             ...(sandboxMode ? { sandboxMode } : {}),
@@ -535,6 +575,8 @@ export async function startCodexTaskServer(
     if (resumeMatch) {
       try {
         const body = await readJson(request, maxBodyBytes);
+        if (rejectUnsupportedAudio(response, body)) return;
+        const answer = remotePrompt(body);
         const now = new Date().toISOString();
         const job: RemoteJob = {
           jobId: randomUUID(),
@@ -545,15 +587,15 @@ export async function startCodexTaskServer(
           updatedAt: now,
           controller: new AbortController(),
         };
-        const uploaded = materializeImages(job.jobId, body);
+        const uploaded = materializeMedia(job.jobId, body);
         job.uploadDir = uploaded.uploadDir;
         const taskRequest: TaskRequest = {
           kind: "resume",
           options: {
             ...remoteCommonOptions(body),
             taskId: resumeMatch[1] ?? "",
-            answer: remotePrompt(body),
-            imagePaths: uploaded.paths,
+            answer,
+            imagePaths: uploaded.imagePaths,
             ...(typeof body["noFollowup"] === "boolean" ? { noFollowup: body["noFollowup"] } : {}),
           },
         };

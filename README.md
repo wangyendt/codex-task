@@ -155,13 +155,19 @@ printf '%s' "总热量控制在 700 kcal 内" | codex-task text "制定调整建
 
 输入顺序固定为：位置 prompt → prompt 文件（按命令行顺序）→ stdin；图片保持 `-i` 的顺序。每份文件都带绝对路径边界标记，避免多份长 prompt 混在一起。每张图片不超过 20 MiB，总和不超过 50 MiB。
 
+Direct `text` 支持可重复的 `-a/--audio <path>`，可与 `-i` 混用。支持 `.wav`、`.mp3`，每个文件最多 20 MiB，图片和音频合计最多 50 MiB。请选择支持音频输入的模型，例如 `gpt-6.3-astra`；上游明确拒绝该模型接收音频时返回 `DIRECT_UNSUPPORTED_AUDIO_MODEL`。SDK、`image`、`task` 和 `resume` 不支持音频附件。
+
+```bash
+codex-task text "逐字转写音频" --audio ./recording.wav --model gpt-6.3-astra --reasoning low
+```
+
 ## 两种后端
 
 `text` 和 `image` 默认使用 Direct，可手动传 `--backend sdk`。`task` 和 `resume` 固定使用 SDK，不做自动猜测。
 
 | 能力 | `direct` | `sdk` |
 | --- | --- | --- |
-| 文本结果 | 支持文本与图片输入 | 支持文本与图片输入 |
+| 文本结果 | 支持文本、图片和音频输入（取决于模型） | 支持文本与图片输入 |
 | 图片结果 | 原生提取生成图片 | 让 Codex 调用已安装的 `$imagegen` skill |
 | shell、文件修改、项目规则 | 不支持 | 支持 |
 | 本地 Codex skills | 不支持 | 按 Codex 正常发现 |
@@ -223,6 +229,8 @@ skilltruck install https://github.com/wangyendt/codex-task --global
 | 查询进度 | `GET /v1/jobs/:jobId` |
 | 停止任务 | `POST /v1/jobs/:jobId/cancel` |
 | 下载产物 | `GET /v1/jobs/:jobId/artifacts/:index` |
+
+Direct `POST /v1/text` 可选传 `audios` 数组，格式与 `images` 一致：`{"mimeType":"audio/wav","dataBase64":"<base64>"}`（MP3 用 `audio/mpeg`）。可同时传 `images`；每个附件最多 20 MiB，合计最多 50 MiB（按解码后大小计）。其他接口及 SDK 不接受 `audios`。
 
 手机设置页可调用 `GET /v1/models`（同样需要 Bearer Token），使用返回的 `models[].id`、`reasoningLevels` 和 `defaultReasoning` 生成选项，不必写死模型名。`?refresh=true` 请求重新查询服务器的 Codex CLI；默认缓存 5 分钟，手动刷新最短间隔 15 秒。CLI 查询失败时返回缓存并标记 `stale: true`，完全没有目录时返回 503。目录是模型声明，不代表逐个实测，也不保证生图兼容性。
 
@@ -317,6 +325,8 @@ const work = await runTask({
 ```
 
 `streamTaskEvents()` 可输出 JSONL 级别的 item/task 进度，但不保证逐 token 流式输出。
+
+Direct `generateText()` 可用 `audioPaths: ["./recording.wav"]` 添加音频附件。
 
 ## 输出、状态与退出码
 

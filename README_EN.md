@@ -93,7 +93,7 @@ If the result is `needs_input`, answer and resume the same Codex task:
 codex-task resume 7dd7a7d7-... "Use a single serving" -f ./copy-guidelines.md -i ./expected-layout.png
 ```
 
-## Combine text, files, and images
+## Combine text, files, images, and audio
 
 The positional prompt, repeated `-f/--prompt-file`, non-empty stdin, and repeated `-i/--image` may be combined:
 
@@ -103,13 +103,19 @@ printf '%s' "Keep the meal under 700 kcal" | codex-task text "Recommend adjustme
 
 Text is composed in a stable order: positional prompt, prompt files in command-line order, then stdin. Prompt files are wrapped with absolute-path boundaries. Images preserve `-i` order. PNG/JPEG/WebP/GIF inputs have no local image-count cap; each may be 20 MiB and the combined limit is 50 MiB. Upstream model or service limits still apply.
 
+Direct `text` accepts repeatable `-a/--audio <path>` for `.wav` and `.mp3` and can combine clips with `-i`. The limit is 20 MiB per file and 50 MiB across images and audio. Choose an audio-capable model such as `gpt-6.3-astra`. If upstream explicitly rejects audio for the selected model, the error is `DIRECT_UNSUPPORTED_AUDIO_MODEL`. Audio attachments are not supported by SDK, `image`, `task`, or `resume`.
+
+```bash
+codex-task text "Transcribe the recording verbatim" --audio ./recording.wav --model gpt-6.3-astra --reasoning low
+```
+
 ## Direct and SDK backends
 
 `text` and `image` default to Direct and may select `--backend sdk`. `task` and `resume` are SDK-only. CodexTask uses the backend you select; it does not guess.
 
 | Capability | `direct` | `sdk` |
 | --- | --- | --- |
-| Text from text/images | Yes | Yes |
+| Text output | Text, images, and audio (model-dependent) | Text and images |
 | Images from text/images | Native result extraction | Through the installed `$imagegen` skill |
 | Shell, file changes, project rules | No | Yes |
 | Local Codex skills | No | Normal Codex discovery |
@@ -160,6 +166,8 @@ const work = await runTask({
 
 Default stdout is one JSON result; `--stream` produces JSONL item/task progress. Exit codes are 0 for `completed`/`needs_input`, 1 for execution failure, 2 for invalid input, and 130 for cancellation/timeout.
 
+Direct `generateText()` accepts `audioPaths: ["./recording.wav"]` for audio attachments.
+
 ## Self-hosted service and mobile clients
 
 `codex-task serve` exposes text, image, workspace, and resume work as authenticated asynchronous HTTP jobs. After installing CodexTask globally, run `codex-task setup` once to detect macOS, Linux, or Windows, generate a random token, install the native user-level startup entry, and start it immediately. On Linux, setup enables systemd user linger by default so the service starts at boot before login; the first setup may request the user's `sudo` password.
@@ -179,6 +187,8 @@ The repository installers remain available for first-time installation. They ins
 | Windows | `powershell -ExecutionPolicy Bypass -File .\scripts\service\Install-Windows.ps1` | Scheduled Task at login |
 
 The installers bind to `0.0.0.0:7777`, generate a protected Service Token, and print both. A phone must use the computer's reachable LAN or VPN address, not `0.0.0.0`. The API provides `POST /v1/text`, `/v1/image`, `/v1/task`, `/v1/tasks/:taskId/resume`, job cancellation at `POST /v1/jobs/:jobId/cancel`, plus job polling and authenticated artifact downloads.
+
+Direct `POST /v1/text` accepts an optional `audios` array alongside `images`. Use entries like `{"mimeType":"audio/wav","dataBase64":"<base64>"}` or `audio/mpeg` for MP3. The decoded limit is 20 MiB per attachment and 50 MiB across all images and audio. Other endpoints and SDK mode reject `audios`.
 
 The scripts accept `CODEX_TASK_SERVICE_PROXY=auto`, `direct`, or a complete proxy URL, and retain compatibility with `CODEX_TASK_PROXY` / `CODEXERRAND_PROXY`. A fixed URL is stored only in the protected service runner and its value is not printed.
 
@@ -201,7 +211,7 @@ See the [deployment and API guide](./docs/knowhow/20260811_远程服务部署与
 
 ## Models
 
-SDK mode inherits the normal Codex model and reasoning configuration unless overridden. Direct text and vision retain their existing transport selection. Direct images preserve the chosen main model and reasoning, including `ultra`, using classic Responses with hosted `image_generation`; there is no automatic substitution to `gpt-5.5`. Image compatibility is decided by the upstream endpoint, not a cached capability allowlist. Explicit selection rejections have `DIRECT_UNSUPPORTED_*` error codes; authentication, rate-limit, network and unrelated parameter errors remain distinct. Retrying manually always attempts the selected combination again.
+SDK mode inherits the normal Codex model and reasoning configuration unless overridden. Direct text requests use the model's normal transport, including when audio is attached. Direct images preserve the chosen main model and reasoning, including `ultra`, using classic Responses with hosted `image_generation`; there is no automatic substitution to `gpt-5.5`. Image and audio compatibility is decided by the upstream endpoint, not a cached capability allowlist. Explicit selection rejections have `DIRECT_UNSUPPORTED_*` error codes; authentication, rate-limit, network and unrelated parameter errors remain distinct. Retrying manually always attempts the selected combination again.
 
 Optional `--image-model` / HTTP `imageModel` passes the image tool model independently of the main `--model`. Omit it to use the upstream default. This is Direct-only. Results' `effectiveModel` is the main model sent upstream, not the underlying drawing engine. Direct uses the Codex OAuth endpoint, not the public API-Key Responses endpoint; public API capabilities do not prove Codex-route availability.
 

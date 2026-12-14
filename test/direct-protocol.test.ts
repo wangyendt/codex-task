@@ -95,6 +95,30 @@ test("Direct wire request preserves all twelve image inputs", () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+for (const lite of [false, true]) {
+  test(`Direct ${lite ? "Lite" : "classic"} text uses audio_url data URIs for MP3 and WAV`, (t) => {
+    const root = mkdtempSync(join(tmpdir(), "codex-task-audio-wire-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const image = join(root, "screen.png");
+    const wav = join(root, "b.WAV");
+    const mp3 = join(root, "a.mp3");
+    for (const [path, bytes] of [[image, "img"], [wav, "wav"], [mp3, "mp3"]] as const) writeFileSync(path, bytes);
+    const request = buildDirectRequest(context, {
+      kind: "text", prompt: "Listen", imagePaths: [image], audioPaths: [mp3, wav],
+      model: { ...model(lite), model: "gpt-6.3-astra" },
+    });
+    assert.equal(request.headers["x-openai-internal-codex-responses-lite"], lite ? "true" : undefined);
+    assert.equal(request.body["model"], "gpt-6.3-astra");
+    const input = request.body["input"] as Array<Record<string, unknown>>;
+    assert.deepEqual(input.find((item) => item["role"] === "user")?.["content"], [
+      { type: "input_text", text: "Listen" },
+      { type: "input_image", image_url: "data:image/png;base64,aW1n" },
+      { type: "input_audio", audio_url: "data:audio/mpeg;base64,bXAz" },
+      { type: "input_audio", audio_url: "data:audio/wav;base64,d2F2" },
+    ]);
+  });
+}
+
 test("image wire keeps main model/reasoning and uses classic hosted tools despite Lite metadata", () => {
   const request = buildDirectRequest(context, {
     kind: "image", prompt: "a blue circle", model: { ...model(true), reasoning: "max" },

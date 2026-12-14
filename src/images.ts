@@ -3,6 +3,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { appPaths } from "./paths.js";
 import { atomicWrite, ensureDir } from "./fs-utils.js";
 import { usageError } from "./errors.js";
+import { MAX_MEDIA_FILE_BYTES, MAX_TOTAL_MEDIA_BYTES } from "./media.js";
 import type { Artifact, ImageOptions } from "./types.js";
 
 const MIME_BY_EXTENSION: Record<string, string> = {
@@ -12,9 +13,6 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   ".webp": "image/webp",
   ".gif": "image/gif",
 };
-
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const MAX_TOTAL_IMAGE_BYTES = 50 * 1024 * 1024;
 
 export interface ValidatedImageOptions {
   imageModel?: string | undefined;
@@ -29,6 +27,10 @@ export interface ValidatedImageOptions {
 }
 
 export function validateInputImages(paths: string[] | undefined): string[] {
+  return inspectInputImages(paths).paths;
+}
+
+export function inspectInputImages(paths: string[] | undefined): { paths: string[]; totalBytes: number } {
   const imagePaths = (paths ?? []).map((path) => resolve(path));
   let totalBytes = 0;
   for (const path of imagePaths) {
@@ -38,11 +40,11 @@ export function validateInputImages(paths: string[] | undefined): string[] {
       throw usageError(`unsupported image type for ${path}; use png, jpg, jpeg, webp, or gif`);
     }
     const bytes = statSync(path).size;
-    if (bytes > MAX_IMAGE_BYTES) throw usageError(`input image exceeds 20 MiB: ${path}`);
+    if (bytes > MAX_MEDIA_FILE_BYTES) throw usageError(`input image exceeds 20 MiB: ${path}`);
     totalBytes += bytes;
   }
-  if (totalBytes > MAX_TOTAL_IMAGE_BYTES) throw usageError("input images exceed the 50 MiB total limit");
-  return imagePaths;
+  if (totalBytes > MAX_TOTAL_MEDIA_BYTES) throw usageError("input images exceed the 50 MiB total limit");
+  return { paths: imagePaths, totalBytes };
 }
 
 /** Validate syntax, not a hard-coded provider capability list. */

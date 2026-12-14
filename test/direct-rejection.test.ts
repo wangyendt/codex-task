@@ -32,3 +32,23 @@ test("SSE-level selection refusal uses the same structured error code", () => {
   const stream = `data: ${JSON.stringify({type:"response.failed",response:{error:error.error}})}\n\n`;
   assert.throws(() => parseDirectResponse(stream), { code: "DIRECT_UNSUPPORTED_REASONING" });
 });
+
+test("the live Sol audio rejection is non-retryable and distinct from unsupported models and invalid audio", () => {
+  const sol = { model: "gpt-6.2-sol", reasoning: "low" };
+  const upstream = { code: "invalid_value", message: "Audio input is not supported by this model.", param: "input" };
+  const rejected = mapDirectHttpError(400, JSON.stringify({ error: upstream }), sol);
+  assert.equal(rejected.code, "DIRECT_UNSUPPORTED_AUDIO_MODEL");
+  assert.equal(rejected.retryable, false);
+  assert.deepEqual(rejected.details, { ...sol, upstreamCode: "invalid_value", upstreamParam: "input" });
+  const badAudio = [
+    { code: "invalid_audio_format", message: "Audio format must be an object.", param: "input[2].content[1].format" },
+    { code: "missing_required_parameter", message: "Missing required parameter: 'input[2].content[1].audio_url'.", param: "input[2].content[1].audio_url" },
+    { code: "invalid_value", message: "Unsupported audio format.", param: "input[2].content[1].audio_url" },
+  ];
+  for (const error of badAudio) {
+    assert.equal(mapDirectHttpError(400, JSON.stringify({ error }), sol).code, "DIRECT_REQUEST_REJECTED");
+  }
+  assert.throws(() => parseDirectResponse(`data: ${JSON.stringify({ type: "error", ...upstream })}\n\n`, sol), {
+    code: "DIRECT_UNSUPPORTED_AUDIO_MODEL", details: rejected.details,
+  });
+});

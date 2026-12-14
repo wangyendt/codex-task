@@ -91,8 +91,9 @@ async function sendOnce(
     const request = buildDirectRequest(context, spec);
     const response = await session.post(RESPONSES_URL, request.headers, JSON.stringify(request.body));
     if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
-    if (response.status !== 200) throw mapDirectHttpError(response.status, response.text, { model: spec.model.model, reasoning: spec.model.reasoning, imageModel: spec.imageOptions?.imageModel });
-    const parsed = parseDirectResponse(response.text);
+    const selection = { model: spec.model.model, reasoning: spec.model.reasoning, imageModel: spec.imageOptions?.imageModel };
+    if (response.status !== 200) throw mapDirectHttpError(response.status, response.text, selection);
+    const parsed = parseDirectResponse(response.text, selection);
     if (!parsed.text && !parsed.image) {
       throw new CodexTaskError("DIRECT_EMPTY_RESPONSE", "Direct backend returned an empty response", {
         retryable: true,
@@ -162,6 +163,7 @@ export async function executeDirectText(taskId: string, options: TextOptions & {
       kind: "text",
       prompt: options.prompt,
       imagePaths: options.imagePaths,
+      audioPaths: options.audioPaths,
       instructions: options.instructions,
       model,
       outputSchema: options.outputSchema,

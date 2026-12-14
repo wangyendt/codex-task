@@ -21,7 +21,7 @@ For a persistent self-hosted service, use the repository's platform installer an
 
 ## Choose by the desired result
 
-- Need text: use `codex-task text`. This covers text-to-text, image-to-text, and text-plus-image-to-text.
+- Need text: use `codex-task text`. This covers text, image, and (Direct only) audio inputs.
 - Need images: use `codex-task image`. This covers text-to-image, image-to-image, and text-plus-image-to-image.
 - Need shell commands, file changes, repository context, project rules, or local tools: use `codex-task task`.
 - Have a prior `needs_input`: relay its questions, preserve `taskId`, then use `codex-task resume`.
@@ -43,6 +43,12 @@ Use prompt files instead of shell substitution for long content. Preserve file a
 
 ```bash
 printf '%s' "$EXTRA_REQUIREMENT" | codex-task text "Analyze the meal" -f ./nutrition-rules.md -f ./allergies.md -i ./meal-front.png -i ./meal-side.png
+```
+
+For Direct `text` only, repeat `-a/--audio` to attach `.wav` or `.mp3` files, optionally alongside images (20 MiB per file, 50 MiB all media combined). Use an audio-capable model such as `gpt-6.3-astra`. If upstream returns `DIRECT_UNSUPPORTED_AUDIO_MODEL`, report it rather than silently switching models. SDK, `image`, `task`, and `resume` reject audio attachments.
+
+```bash
+codex-task text "Transcribe this recording" -a ./recording.wav --model gpt-6.3-astra --reasoning low
 ```
 
 ## Invoke each result
@@ -134,5 +140,7 @@ Remote submission is asynchronous:
 2. Poll the returned `statusUrl` until `completed`, `needs_input`, `failed`, or `cancelled`.
 3. Download `result.artifacts[].downloadUrl` using the same token.
 4. For `needs_input`, relay every question and resume with `result.taskId`.
+
+Direct `/v1/text` accepts optional `audios` entries with `mimeType` (`audio/wav` or `audio/mpeg`) and `dataBase64`, alongside `images`. The same decoded size limits apply.
 
 The service does not provide TLS. Treat remote `task` as equivalent to local SDK execution with the requested sandbox and network permissions; the default remains `danger-full-access`, network enabled, and approval `never`. Do not expose the service directly to the public internet.

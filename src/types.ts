@@ -99,6 +99,8 @@ export interface CommonOptions {
 export interface TextOptions extends CommonOptions {
   prompt?: string | undefined;
   backend?: Backend | undefined;
+  /** Ordered local WAV or MP3 paths; supported by the Direct backend only. */
+  audioPaths?: string[] | undefined;
   workingDirectory?: string | undefined;
 }
 

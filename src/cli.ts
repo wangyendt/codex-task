@@ -6,6 +6,7 @@ import { SDK_REASONING_EFFORTS } from "./backends/sdk.js";
 import { runDoctor } from "./doctor.js";
 import { asCodexTaskError, usageError } from "./errors.js";
 import { resolveTaskInput, type ResolvedTaskInput } from "./inputs.js";
+import { AUDIO_REQUIRES_DIRECT_TEXT } from "./media.js";
 import { startCodexTaskServer } from "./server.js";
 import {
   createServiceToken,
@@ -29,6 +30,7 @@ import type {
 interface PromptFlags {
   promptFile?: string[];
   image?: string[];
+  audio?: string[];
 }
 
 interface PackageManifest {
@@ -51,6 +53,7 @@ interface CommonFlags extends PromptFlags {
 interface CommonFeatureOptions {
   schema?: boolean;
   retries?: boolean;
+  audio?: boolean;
 }
 
 function collect(value: string, previous: string[]): string[] {
@@ -80,6 +83,7 @@ async function resolveCliInput(positional: string | undefined, flags: PromptFlag
     promptFiles: flags.promptFile,
     stdin,
     imagePaths: flags.image,
+    audioPaths: flags.audio,
   });
 }
 
@@ -158,6 +162,16 @@ function addCommonOptions(
         new Option("--backend <backend>", "execution backend").choices(["direct", "sdk"]).default(defaultBackend),
       )
     : command.addOption(new Option("--backend <backend>").choices(["sdk"]).hideHelp());
+  const audio = new Option("-a, --audio <path>", "attach a WAV or MP3 to Direct text; repeatable")
+    .argParser(collect).default([]);
+  // Recognize audio on the other task commands so it fails with a structured usage error.
+  configured.addOption(features.audio ? audio : audio.hideHelp())
+    .hook("preAction", (_command, actionCommand) => {
+      const flags = actionCommand.opts<CommonFlags>();
+      if (flags.audio?.length && (!features.audio || flags.backend === "sdk")) {
+        throw usageError(AUDIO_REQUIRES_DIRECT_TEXT);
+      }
+    });
   configured = configured
     .option("-f, --prompt-file <path>", "append a UTF-8 prompt file; repeatable", collect, [])
     .option("-i, --image <path>", "attach a local image; repeat for multiple images", collect, [])
@@ -210,11 +224,15 @@ program
 addCommonOptions(program.command("text [prompt]").description("generate a focused text result"), "direct", {
   schema: true,
   retries: true,
+  audio: true,
 }).action(
   async (prompt: string | undefined, flags: CommonFlags) => {
     const input = await resolveCliInput(prompt, flags);
     await execute(
-      { kind: "text", options: { ...common(flags, "direct"), prompt: input.text, imagePaths: input.imagePaths } },
+      {
+        kind: "text",
+        options: { ...common(flags, "direct"), prompt: input.text, imagePaths: input.imagePaths, audioPaths: input.audioPaths },
+      },
       flags.stream ?? false,
     );
   },

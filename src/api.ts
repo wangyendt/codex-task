@@ -9,6 +9,7 @@ import { EventQueue } from "./events.js";
 import { ensureDir } from "./fs-utils.js";
 import { outputPathForImage, validateImageOptions } from "./images.js";
 import { resolveTaskInput, toSdkInput } from "./inputs.js";
+import { AUDIO_REQUIRES_DIRECT_TEXT } from "./media.js";
 import { deletePendingTask, loadPendingTask, runGarbageCollection, savePendingTask } from "./state.js";
 import type {
   Artifact,
@@ -104,8 +105,9 @@ export async function generateText(options: TextOptions): Promise<TaskResult> {
   const backend = options.backend ?? "direct";
   emit(options.onEvent, { type: "started", taskId, backend, kind: "text" });
   try {
+    if (backend === "sdk" && options.audioPaths?.length) throw usageError(AUDIO_REQUIRES_DIRECT_TEXT);
     const input = resolveTaskInput(options);
-    const normalized = { ...options, prompt: input.text, imagePaths: input.imagePaths };
+    const normalized = { ...options, prompt: input.text, imagePaths: input.imagePaths, audioPaths: input.audioPaths };
     if (backend === "direct") {
       const execution = await executeDirectText(taskId, normalized);
       return finalize(options.onEvent, {

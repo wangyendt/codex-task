@@ -16,11 +16,14 @@ interface UpstreamError {
 export function selectionRejection(error: UpstreamError, selection?: DirectSelection): CodexTaskError | undefined {
   const { message } = error;
   const param = error.param?.toLowerCase() ?? "";
-  if (/(?:^|[.\]])(?:size|quality|background|output_format|action|image_url|prompt)$/.test(param)) return undefined;
+  if (/(?:^|[.\]])(?:size|quality|background|output_format|action|image_url|audio_url|prompt)$/.test(param)) return undefined;
   if (!/unsupported|not supported|does not support|not available|does not exist|not found|invalid value|invalid model|not allowed/i.test(message)
       && error.code !== "model_not_found" && error.code !== "unsupported_model") return undefined;
   let code: string;
-  if (param.includes("reasoning") || /(?:reasoning|effort).*(?:unsupported|not supported|invalid|not allowed)/i.test(message)) {
+  if (/\b(?:audio input|input_audio) (?:is )?not supported by (?:this|the(?: requested)?) model\b/i.test(message)
+      || /\bmodel does not support (?:audio input|input_audio)\b/i.test(message)) {
+    code = "DIRECT_UNSUPPORTED_AUDIO_MODEL";
+  } else if (param.includes("reasoning") || /(?:reasoning|effort).*(?:unsupported|not supported|invalid|not allowed)/i.test(message)) {
     code = "DIRECT_UNSUPPORTED_REASONING";
   } else if ((param.includes("tools") || param.includes("image")) && param.includes("model")) {
     code = "DIRECT_UNSUPPORTED_IMAGE_MODEL";
@@ -34,6 +37,7 @@ export function selectionRejection(error: UpstreamError, selection?: DirectSelec
     ? [...supported.matchAll(/['"]([a-z][a-z0-9_-]{0,31})['"]/g)].map(match => match[1])
     : undefined;
   const summary = code === "DIRECT_UNSUPPORTED_REASONING" ? "Upstream does not support the requested reasoning effort"
+    : code === "DIRECT_UNSUPPORTED_AUDIO_MODEL" ? "Upstream does not support audio input with the requested model"
     : code === "DIRECT_UNSUPPORTED_MODEL" ? "Upstream does not support the requested main model"
     : code === "DIRECT_UNSUPPORTED_IMAGE_MODEL" ? "Upstream does not support the requested image tool model"
     : "Upstream does not support image generation with the requested combination";

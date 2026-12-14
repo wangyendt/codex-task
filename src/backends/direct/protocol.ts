@@ -4,6 +4,7 @@ import type { DirectIdentity } from "./identity.js";
 import { buildUserAgent, platformSandboxTag } from "./identity.js";
 import type { ResolvedDirectModel } from "./models.js";
 import { imageMimeType, type ValidatedImageOptions } from "../../images.js";
+import { audioMimeType } from "../../media.js";
 
 export const RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
 
@@ -38,6 +39,7 @@ export interface DirectRequestSpec {
   kind: "text" | "image";
   prompt: string;
   imagePaths?: string[] | undefined;
+  audioPaths?: string[] | undefined;
   instructions?: string | undefined;
   model: ResolvedDirectModel;
   outputSchema?: Record<string, unknown> | undefined;
@@ -85,6 +87,13 @@ function userContent(spec: DirectRequestSpec): Array<Record<string, unknown>> {
     content.push({
       type: "input_image",
       image_url: `data:${mimeType};base64,${readFileSync(path).toString("base64")}`,
+    });
+  }
+  for (const path of spec.audioPaths ?? []) {
+    // The Codex route accepts audio_url in both classic Responses and Responses Lite.
+    content.push({
+      type: "input_audio",
+      audio_url: `data:${audioMimeType(path)};base64,${readFileSync(path).toString("base64")}`,
     });
   }
   return content;

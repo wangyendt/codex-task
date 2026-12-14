@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { startCodexTaskServer } from "../src/server.js";
 import { appPaths } from "../src/paths.js";
@@ -252,6 +252,92 @@ test("remote client submits text work and polls the asynchronous result", async 
   } finally {
     await server.close();
   }
+});
+
+test("remote Direct text materializes ordered WAV and MP3 alongside images, then removes uploads", async (t) => {
+  const server = await startCodexTaskServer({
+    port: 0, token: TOKEN,
+    run: async (request) => {
+      assert.equal(request.kind, "text");
+      assert.equal(request.options.backend, "direct");
+      const { imagePaths = [], audioPaths = [] } = request.options;
+      assert.deepEqual(audioPaths.map((path) => basename(path)), ["audio-1.wav", "audio-2.mp3"]);
+      assert.deepEqual(audioPaths.map((path) => readFileSync(path, "utf8")), ["WAV fixture", "MP3 fixture"]);
+      assert.deepEqual(imagePaths.map((path) => readFileSync(path, "utf8")), ["image fixture"]);
+      return { status: "completed", taskId: "11111111-1111-4111-8111-111111111111", backend: "direct", artifacts: [] };
+    },
+  });
+  t.after(() => server.close());
+  const submitted = await fetch(`${server.url}/v1/text`, {
+    method: "POST", headers: authHeaders(), body: JSON.stringify({
+      prompt: "Analyze all attachments", model: "gpt-6.3-astra", reasoning: "low",
+      audios: [
+        { name: "../arbitrary-name.mp3", mimeType: "audio/wav", dataBase64: Buffer.from("WAV fixture").toString("base64") },
+        { mimeType: "audio/mpeg", dataBase64: Buffer.from("MP3 fixture").toString("base64") },
+      ],
+      images: [{ mimeType: "image/png", dataBase64: Buffer.from("image fixture").toString("base64") }],
+    }),
+  });
+  assert.equal(submitted.status, 202);
+  const { jobId, statusUrl } = await submitted.json() as { jobId: string; statusUrl: string };
+  const uploadRoot = join(appPaths().tempDir, "server", jobId);
+  let snapshot: { status?: string; result?: unknown } = {};
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    snapshot = await (await fetch(`${server.url}${statusUrl}`, { headers: authHeaders() })).json() as typeof snapshot;
+    if (snapshot.status === "completed" && !existsSync(uploadRoot)) break;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(snapshot.status, "completed", JSON.stringify(snapshot.result));
+  assert.equal(existsSync(uploadRoot), false);
+});
+
+test("remote HTTP rejects malformed or unsupported audio attachments before queueing a job", async (t) => {
+  const server = await startCodexTaskServer({ port: 0, token: TOKEN, run: async () => assert.fail("runner must not be called") });
+  t.after(() => server.close());
+  const audios = [{ mimeType: "audio/wav", dataBase64: "c291bmQ=" }];
+  const submit = (path: string, data: Record<string, unknown>) => fetch(`${server.url}${path}`, {
+    method: "POST", headers: authHeaders(), body: JSON.stringify({ prompt: "Listen", ...data }),
+  });
+  for (const [path, data] of [
+    ["/v1/text", { audios, backend: "sdk" }],
+    ["/v1/image", { audios }],
+    ["/v1/task", { audios }],
+    ["/v1/tasks/11111111-1111-4111-8111-111111111111/resume", { audios }],
+  ] as const) {
+    const response = await submit(path, data);
+    assert.equal(response.status, 400);
+    const { error } = await response.json() as { error: { code: string; message: string } };
+    assert.equal(error.code, "USAGE_ERROR");
+    assert.match(error.message, /require a Direct text request/);
+  }
+  for (const [value, code] of [
+    [false, "INVALID_AUDIOS"],
+    [[{ mimeType: "audio/ogg", dataBase64: "c291bmQ=" }], "INVALID_AUDIOS"],
+    [[{ mimeType: "audio/wav", dataBase64: "@@!!" }], "INVALID_AUDIO_DATA"],
+  ] as const) {
+    const response = await submit("/v1/text", { audios: value });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { error: { code: string } }).error.code, code);
+  }
+});
+
+test("remote HTTP bounds decoded audio files and combined image/audio uploads", async (t) => {
+  const server = await startCodexTaskServer({ port: 0, token: TOKEN, run: async () => assert.fail("runner must not be called") });
+  t.after(() => server.close());
+  const mib = 1024 * 1024;
+  const upload = (mimeType: string, size: number) => ({ mimeType, dataBase64: Buffer.alloc(size).toString("base64") });
+  const submit = async (data: Record<string, unknown>, code: string) => {
+    const response = await fetch(`${server.url}/v1/text`, {
+      method: "POST", headers: authHeaders(), body: JSON.stringify({ prompt: "Listen", ...data }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { error: { code: string } }).error.code, code);
+  };
+  await submit({ audios: [upload("audio/wav", 20 * mib + 1)] }, "AUDIO_TOO_LARGE");
+  await submit({
+    audios: [upload("audio/wav", 20 * mib), upload("audio/mpeg", 10 * mib + 1)],
+    images: [upload("image/png", 20 * mib)],
+  }, "MEDIA_TOO_LARGE");
 });
 
 test("remote client submits workspace work and resumes needs_input with new multimodal context", async () => {
