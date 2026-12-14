@@ -75,6 +75,19 @@ codex-task resume "$TASK_ID" "Use one serving" -f ./copy-guidelines.md -i ./expe
 
 The SDK task default is `danger-full-access`, network enabled, and approval `never`. Invoke it only when the user's request authorizes that access. Use `--sandbox workspace-write` or `--no-network` when the intended scope is narrower. Use `--no-followup` only when the caller accepts reasonable assumptions and requires completion or failure in one caller turn.
 
+### Model and reasoning overrides
+
+- `--model <model>` overrides the main model. Omit it to inherit the model from `~/.codex/config.toml` when configured.
+- `--reasoning <effort>` overrides the reasoning effort. Direct (`text` and `image` by default) accepts `none`, `low`, `medium`, `high`, `xhigh`, `max`, and `ultra`. SDK (`task`, `resume`, or `--backend sdk`) accepts `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, and `persistent`, but not `none`. Availability depends on the model and provider.
+- `--image-model <model>` overrides the `image_generation` tool model for Direct `codex-task image`, independently of `--model`. Omit it to let upstream choose.
+
+Since v0.2.18, Direct `image` passes explicit `--model`, `--reasoning`, and `--image-model` values through verbatim, without silent fallback. If upstream rejects them, report `DIRECT_UNSUPPORTED_MODEL`, `DIRECT_UNSUPPORTED_REASONING`, `DIRECT_UNSUPPORTED_IMAGE_MODEL`, or `DIRECT_UNSUPPORTED_IMAGE_COMBINATION` as returned instead of silently switching models.
+
+```bash
+codex-task image "Illustrate a modern library" --model gpt-6.1-sol --reasoning high --image-model gpt-image-2.5-sunburst
+codex-task text "Summarize this brief" -f ./brief.md --model gpt-5.6-sol --reasoning medium
+```
+
 ## Manage image output
 
 Without `--output`, `image` writes a unique durable PNG to the current directory. Do not add `--output .` unless explicitness helps readability.
